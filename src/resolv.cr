@@ -402,7 +402,7 @@ module Resolv
     private def query_dns_doh(domain : String, server : String, type : Resource::Type) : Bytes
       dns_query = build_dns_query(domain: domain, type: type)
 
-      uri = URI.parse(@server)
+      uri = URI.parse(server)
       client = HTTP::Client.new(uri)
       begin
         headers = HTTP::Headers{
