@@ -571,14 +571,6 @@ module Resolv
       end
     end
 
-    private def extract_answer_txt_records(response : Bytes) : Array(Resource::TXT)
-      extract_txt_records(response).select(&.section.answer?)
-    end
-
-    private def extract_authority_txt_records(response : Bytes) : Array(Resource::TXT)
-      extract_txt_records(response).select(&.section.authority?)
-    end
-
     private def extract_additional_txt_records(response : Bytes) : Array(Resource::TXT)
       extract_txt_records(response).select(&.section.additional?)
     rescue IndexError
