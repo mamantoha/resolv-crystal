@@ -315,7 +315,23 @@ module Resolv
       type = Bytes[type.value.to_u16 >> 8, type.value.to_u16 & 0xFF]
       dns_class = Bytes[0x00_u8, 0x01_u8] # Class IN
 
-      transaction_id + flags + questions + answer_rrs + authority_rrs + additional_rrs + question_bytes + type + dns_class
+      packet = IO::Memory.new
+
+      {
+        transaction_id,
+        flags,
+        questions,
+        answer_rrs,
+        authority_rrs,
+        additional_rrs,
+        question_bytes,
+        type,
+        dns_class,
+      }.each do |bytes|
+        packet.write(bytes)
+      end
+
+      packet.to_slice
     end
 
     private def query_dns(domain : String, server : String, type : Resource::Type) : Bytes
