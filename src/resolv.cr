@@ -486,7 +486,13 @@ module Resolv
     end
 
     # Finds matching record offsets after skipping records in earlier sections.
-    private def extract_record_offsets(response : Bytes, type : Resource::Type, *, skip : Int32 = 0, count : Int32 = (response[6].to_i << 8) | response[7]) : Array(Int32)
+    private def extract_record_offsets(
+      response : Bytes,
+      type : Resource::Type,
+      *,
+      skip : Int32 = 0,
+      count : Int32 = (response[6].to_i << 8) | response[7],
+    ) : Array(Int32)
       offsets = [] of Int32
       return offsets if count.zero?
 
@@ -524,7 +530,17 @@ module Resolv
 
       offsets.map do |offset|
         segments = (0..7).map { |i| (response[offset + 2 * i].to_u16 << 8) | response[offset + 2 * i + 1].to_u16 }
-        ip_tuple = {segments[0], segments[1], segments[2], segments[3], segments[4], segments[5], segments[6], segments[7]}
+
+        ip_tuple = {
+          segments[0],
+          segments[1],
+          segments[2],
+          segments[3],
+          segments[4],
+          segments[5],
+          segments[6],
+          segments[7],
+        }
 
         Socket::IPAddress.v6(*ip_tuple, port: 0).address
       end
@@ -558,19 +574,39 @@ module Resolv
         mname, offset = extract_name(response, offset)
         rname, offset = extract_name(response, offset)
 
-        serial = (response[offset].to_u32 << 24) | (response[offset + 1].to_u32 << 16) | (response[offset + 2].to_u32 << 8) | response[offset + 3].to_u32
+        serial =
+          (response[offset].to_u32 << 24) |
+            (response[offset + 1].to_u32 << 16) |
+            (response[offset + 2].to_u32 << 8) |
+            response[offset + 3].to_u32
 
         offset += 4
-        refresh = (response[offset].to_u32 << 24) | (response[offset + 1].to_u32 << 16) | (response[offset + 2].to_u32 << 8) | response[offset + 3].to_u32
+        refresh =
+          (response[offset].to_u32 << 24) |
+            (response[offset + 1].to_u32 << 16) |
+            (response[offset + 2].to_u32 << 8) |
+            response[offset + 3].to_u32
 
         offset += 4
-        retry = (response[offset].to_u32 << 24) | (response[offset + 1].to_u32 << 16) | (response[offset + 2].to_u32 << 8) | response[offset + 3].to_u32
+        retry =
+          (response[offset].to_u32 << 24) |
+            (response[offset + 1].to_u32 << 16) |
+            (response[offset + 2].to_u32 << 8) |
+            response[offset + 3].to_u32
 
         offset += 4
-        expire = (response[offset].to_u32 << 24) | (response[offset + 1].to_u32 << 16) | (response[offset + 2].to_u32 << 8) | response[offset + 3].to_u32
+        expire =
+          (response[offset].to_u32 << 24) |
+            (response[offset + 1].to_u32 << 16) |
+            (response[offset + 2].to_u32 << 8) |
+            response[offset + 3].to_u32
 
         offset += 4
-        minimum = (response[offset].to_u32 << 24) | (response[offset + 1].to_u32 << 16) | (response[offset + 2].to_u32 << 8) | response[offset + 3].to_u32
+        minimum =
+          (response[offset].to_u32 << 24) |
+            (response[offset + 1].to_u32 << 16) |
+            (response[offset + 2].to_u32 << 8) |
+            response[offset + 3].to_u32
 
         Resource::SOA.new(mname, rname, serial, refresh, retry, expire, minimum)
       end
@@ -593,7 +629,11 @@ module Resolv
       [] of Resource::TXT
     end
 
-    private def decode_txt_records(response : Bytes, offsets : Array(Int32), section : Resource::TXT::Section) : Array(Resource::TXT)
+    private def decode_txt_records(
+      response : Bytes,
+      offsets : Array(Int32),
+      section : Resource::TXT::Section,
+    ) : Array(Resource::TXT)
       offsets.map do |offset|
         length = (response[offset - 2].to_i << 8) | response[offset - 1]
         data = response[offset, length]
