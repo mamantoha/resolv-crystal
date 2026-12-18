@@ -132,8 +132,19 @@ describe Resolv do
     response = header + question + answer + authority + additional
 
     it "returns TXT strings from the Answer section" do
-      records = dns.txt_records_for_spec(response)
+      records = dns.answer_txt_records_for_spec(response)
       records.map(&.txt_data).should eq([["a"]])
+    end
+
+    it "returns TXT strings from the Authority section" do
+      records = dns.authority_txt_records_for_spec(response)
+      records.map(&.txt_data).should eq([["b"]])
+    end
+
+    it "keeps the section of each TXT record" do
+      records = dns.txt_records_for_spec(response)
+      records.map(&.section).should eq(Resolv::DNS::Resource::TXT::Section.values)
+      records.map(&.txt_data).should eq([["a"], ["b"], ["error:", " unknown city."]])
     end
 
     context "Additional section" do

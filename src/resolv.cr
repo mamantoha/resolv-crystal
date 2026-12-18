@@ -175,10 +175,16 @@ module Resolv
       end
 
       class TXT < Resource
-        getter txt_data
+        enum Section
+          Answer
+          Authority
+          Additional
+        end
+
+        getter txt_data, section
 
         # :nodoc:
-        def initialize(@txt_data : Array(String))
+        def initialize(@txt_data : Array(String), @section : Section = Section::Answer)
         end
       end
 
@@ -555,21 +561,31 @@ module Resolv
     end
 
     private def extract_txt_records(response : Bytes) : Array(Resource::TXT)
-      decode_txt_records(response, extract_record_offsets(response, :txt))
+      skip = 0
+      Resource::TXT::Section.values.flat_map do |section|
+        count_offset = 6 + section.value * 2
+        count = (response[count_offset].to_i << 8) | response[count_offset + 1]
+        offsets = extract_record_offsets(response, :txt, skip: skip, count: count)
+        skip += count
+        decode_txt_records(response, offsets, section)
+      end
     end
 
-    # Skips Answer and Authority records to find TXT records in the Additional section.
+    private def extract_answer_txt_records(response : Bytes) : Array(Resource::TXT)
+      extract_txt_records(response).select(&.section.answer?)
+    end
+
+    private def extract_authority_txt_records(response : Bytes) : Array(Resource::TXT)
+      extract_txt_records(response).select(&.section.authority?)
+    end
+
     private def extract_additional_txt_records(response : Bytes) : Array(Resource::TXT)
-      answer_count = (response[6].to_i << 8) | response[7]
-      authority_count = (response[8].to_i << 8) | response[9]
-      additional_count = (response[10].to_i << 8) | response[11]
-      offsets = extract_record_offsets(response, :txt, skip: answer_count + authority_count, count: additional_count)
-      decode_txt_records(response, offsets)
+      extract_txt_records(response).select(&.section.additional?)
     rescue IndexError
       [] of Resource::TXT
     end
 
-    private def decode_txt_records(response : Bytes, offsets : Array(Int32)) : Array(Resource::TXT)
+    private def decode_txt_records(response : Bytes, offsets : Array(Int32), section : Resource::TXT::Section) : Array(Resource::TXT)
       offsets.map do |offset|
         length = (response[offset - 2].to_i << 8) | response[offset - 1]
         data = response[offset, length]
@@ -583,7 +599,7 @@ module Resolv
           position += text_length
         end
 
-        Resource::TXT.new(record_texts)
+        Resource::TXT.new(record_texts, section)
       end
     end
 
