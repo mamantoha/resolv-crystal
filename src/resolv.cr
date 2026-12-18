@@ -313,14 +313,24 @@ module Resolv
     end
 
     private def query_dns(domain : String, server : String, type : Resource::Type) : Bytes
-      case @requester
-      in .udp?
-        query_dns_udp(domain, @server, type)
-      in .tcp?
-        query_dns_tcp(domain, @server, type)
-      in .doh?
-        query_dns_doh(domain, @server, type)
+      response =
+        case @requester
+        in .udp?
+          query_dns_udp(domain, server, type)
+        in .tcp?
+          query_dns_tcp(domain, server, type)
+        in .doh?
+          query_dns_doh(domain, server, type)
+        end
+
+      status = status(response)
+
+      unless status.no_error?
+        detail = extract_additional_txt_records(response).first?.try(&.txt_data.join)
+        raise Error.new(detail && !detail.empty? ? "#{status}: #{detail}" : status.to_s)
       end
+
+      response
     end
 
     private def query_dns_udp(domain : String, server : String, type : Resource::Type) : Bytes
@@ -338,11 +348,7 @@ module Resolv
           received_info = socket.receive(response)
           bytes_received = received_info[0] # Number of bytes received
 
-          status = status(response)
-
-          raise Error.new(status.to_s) unless status.no_error?
-
-          return response[0...bytes_received] # Return the actual response
+          return response[0...bytes_received]
         rescue ex : IO::TimeoutError
           if retries_left > 0
             retries_left -= 1
@@ -445,40 +451,37 @@ module Resolv
       {name[0..-2], offset} # Remove the trailing dot and return
     end
 
-    # Extracts the offsets of DNS resource records of a specified type from the DNS response message.
-    #
-    # This method processes the DNS response to extract the offsets of resource records (e.g., A, NS, MX, etc.).
-    # It skips the question section and parses the answer section to find records of the specified type.
-    # Each extracted record offset is returned.
-    private def extract_record_offsets(response : Bytes, type : Resource::Type) : Array(Int32)
+    # Skips an encoded name without following compression pointers.
+    private def skip_wire_name(response : Bytes, offset : Int32) : Int32
+      loop do
+        length = response[offset]
+        return offset + 1 if length.zero?
+        return offset + 2 if (length & 0xC0) == 0xC0
+        raise IndexError.new if length > 63
+
+        offset += 1 + length
+      end
+    end
+
+    # Finds matching record offsets after skipping records in earlier sections.
+    private def extract_record_offsets(response : Bytes, type : Resource::Type, *, skip : Int32 = 0, count : Int32 = (response[6].to_i << 8) | response[7]) : Array(Int32)
       offsets = [] of Int32
-      offset = 12 # Start after the DNS header, which is always 12 bytes
+      return offsets if count.zero?
 
-      # Skip the question section
-      _, offset = extract_name(response, offset)
-      offset += 4 # Skip QTYPE (2 bytes) and QCLASS (2 bytes)
+      offset = 12
+      question_count = (response[4].to_i << 8) | response[5]
+      question_count.times do
+        offset = skip_wire_name(response, offset) + 4
+      end
 
-      # Number of answer records
-      answer_count = (response[6] << 8) | response[7]
+      (skip + count).times do |index|
+        offset = skip_wire_name(response, offset)
+        type_value = (response[offset].to_i << 8) | response[offset + 1]
+        data_length = (response[offset + 8].to_i << 8) | response[offset + 9]
+        offset += 10
 
-      while answer_count > 0 && offset < response.size
-        # Extract the name (skip it)
-        _, offset = extract_name(response, offset)
-
-        type_value = (response[offset].to_u16 << 8) | response[offset + 1].to_u16
-
-        offset += 2 # Skip TYPE
-        offset += 2 # Skip CLASS
-        offset += 4 # Skip TTL
-        data_length = (response[offset] << 8) | response[offset + 1]
-        offset += 2 # Skip RDLENGTH
-
-        if type_value == type.value.to_u16
-          offsets << offset
-        end
-
-        offset += data_length # Move to the next record
-        answer_count -= 1
+        offsets << offset if index >= skip && type_value == type.value
+        offset += data_length
       end
 
       offsets
@@ -552,17 +555,32 @@ module Resolv
     end
 
     private def extract_txt_records(response : Bytes) : Array(Resource::TXT)
-      offsets = extract_record_offsets(response, :txt)
+      decode_txt_records(response, extract_record_offsets(response, :txt))
+    end
 
+    # Skips Answer and Authority records to find TXT records in the Additional section.
+    private def extract_additional_txt_records(response : Bytes) : Array(Resource::TXT)
+      answer_count = (response[6].to_i << 8) | response[7]
+      authority_count = (response[8].to_i << 8) | response[9]
+      additional_count = (response[10].to_i << 8) | response[11]
+      offsets = extract_record_offsets(response, :txt, skip: answer_count + authority_count, count: additional_count)
+      decode_txt_records(response, offsets)
+    rescue IndexError
+      [] of Resource::TXT
+    end
+
+    private def decode_txt_records(response : Bytes, offsets : Array(Int32)) : Array(Resource::TXT)
       offsets.map do |offset|
-        txt_end = offset + (response[offset - 2] << 8) + response[offset - 1]
+        length = (response[offset - 2].to_i << 8) | response[offset - 1]
+        data = response[offset, length]
         record_texts = [] of String
+        position = 0
 
-        while offset < txt_end
-          text_length = response[offset].to_u8
-          offset += 1
-          record_texts << String.new(response[offset, text_length])
-          offset += text_length
+        while position < data.size
+          text_length = data[position].to_i
+          position += 1
+          record_texts << String.new(data[position, text_length])
+          position += text_length
         end
 
         Resource::TXT.new(record_texts)
